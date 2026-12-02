@@ -650,15 +650,40 @@ class Solver {
     }
   }
 
-  mostCertain(): number {
-    let best = -1;
-    let score = -1;
+  mostCertain(width: number, height: number): number {
+    const capacity = 8;
+    const cells: number[] = [];
+    const confidences: number[] = [];
     this.work += 4 * this.grid.length;
     for (let cell = 0; cell < this.grid.length; cell++) {
       if (this.grid[cell] !== OPEN) continue;
-      const confidence = Math.abs(this.acrossRow[cell] + this.acrossCol[cell]);
-      if (confidence > score) {
-        score = confidence;
+      const value = Math.abs(this.acrossRow[cell] + this.acrossCol[cell]);
+      const confidence = Number.isFinite(value) ? value : 0;
+      // Equal confidence keeps the earlier (smaller) cell number first.
+      this.work += 2;
+      if (cells.length === capacity && confidence <= confidences[capacity - 1]) continue;
+      let pos = Math.min(cells.length, capacity - 1);
+      while (pos > 0) {
+        this.work += 2;
+        if (confidence <= confidences[pos - 1]) break;
+        this.work += 2;
+        cells[pos] = cells[pos - 1];
+        confidences[pos] = confidences[pos - 1];
+        pos--;
+      }
+      this.work += 2;
+      cells[pos] = cell;
+      confidences[pos] = confidence;
+    }
+    let best = -1;
+    let score = Infinity;
+    for (const cell of cells) {
+      this.work += 8;
+      const value = this.rank(cell, width, height);
+      const rank = Number.isFinite(value) ? value : Infinity;
+      // Iteration order supplies confidence, then cell-number tie breaks.
+      if (best < 0 || rank < score) {
+        score = rank;
         best = cell;
       }
     }
@@ -764,13 +789,13 @@ class Solver {
         }
         if (useBeliefs && fresh === 0) {
           yield* this.infer(height, depth === 0 ? 12 : 3);
-          fresh = [6, 6, 3, 8, 12, 1][this.restarts % 6];
+          fresh = [6, 6, 6, 8, 12, 6][this.restarts % 6];
           if (this.stopAt - this.work < MIN_SLICE) yield;
         }
         if (useBeliefs) fresh--;
         this.nodes++;
         this.work += width + height + this.lines.length;
-        const cell = useBeliefs ? this.mostCertain() : pivot >= 0 ? pivot : this.choose(width, height);
+        const cell = useBeliefs ? this.mostCertain(width, height) : pivot >= 0 ? pivot : this.choose(width, height);
         const color = useBeliefs && this.acrossRow[cell] + this.acrossCol[cell] < 0 ? WHITE : BLACK;
         pivot = -1;
         if (!this.explanations && this.nodes <= 24 && (depth & 3) === 0) {
@@ -865,14 +890,16 @@ function main() {
     run(entry, quota, 0);
   }
   for (let round = 1; remaining >= MIN_SLICE; round++) {
-    const unsolved = entries.filter(entry => entry.solver?.status === OPEN);
+    let unsolved = entries.filter(entry => entry.solver?.status === OPEN);
+    if (round >= 2) {
+      const focused = unsolved.find(entry => entry.solver!.work < TOTAL_WORK / 2);
+      if (focused) unsolved = [focused];
+    }
     if (!unsolved.length) break;
-    const before = remaining;
     for (const entry of unsolved) {
       if (remaining < MIN_SLICE) break;
       run(entry, 40_000_000, round);
     }
-    if (before === remaining) break;
   }
 }
 
